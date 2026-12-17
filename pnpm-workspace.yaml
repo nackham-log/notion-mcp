@@ -1,0 +1,5 @@
+# pnpm の設定（このリポジトリは単体のプロジェクト。packages は書かない）
+# ビルドスクリプトの実行を許可するパッケージ（wrangler が使う esbuild と workerd）
+allowBuilds:
+  esbuild: true
+  workerd: true

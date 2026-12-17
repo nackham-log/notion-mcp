@@ -1,0 +1,46 @@
+{
+	"name": "notion-mcp",
+	"version": "0.1.0",
+	"description": "Gemini から Notion を読み書きできる、Cloudflare Workers で動く自作 MCP サーバー",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/nackham-log/notion-mcp.git"
+	},
+	"type": "module",
+	"scripts": {
+		"dev": "wrangler dev",
+		"deploy": "wrangler deploy",
+		"cf-typegen": "wrangler types",
+		"type-check": "tsc --noEmit",
+		"test": "vitest run",
+		"inspector": "pnpm dlx @modelcontextprotocol/inspector@latest"
+	},
+	"dependencies": {
+		"@modelcontextprotocol/server": "2.5.0",
+		"zod": "^4.6.7"
+	},
+	"devDependencies": {
+		"@modelcontextprotocol/client": "2.5.0",
+		"typescript": "6.0.3",
+		"vitest": "^5.1.2",
+		"wrangler": "^4.173.1"
+	},
+	"packageManager": "pnpm@12.29.0",
+	"engines": {
+		"node": ">=22"
+	},
+	"cloudflare": {
+		"bindings": {
+			"PROXY_SECRET": {
+				"description": "接続 URL（`https://<Worker 名>.<サブドメイン>.workers.dev/mcp/<合言葉>`）に入れる合言葉。**16 文字以上**の推測されにくいランダムな文字列にする（例：`openssl rand -hex 32` の出力）。この URL を知っている人はだれでも Notion を読み書きできるので、人に見せない。"
+			},
+			"NOTION_TOKEN": {
+				"description": "Notion の内部インテグレーションのトークン（`ntn_` で始まる）。[Notion のインテグレーション管理](https://www.notion.so/profile/integrations)で作成し、使いたいページの「…」→「接続」でそのインテグレーションを追加しておく。"
+			},
+			"AUTHOR_PROPERTY": {
+				"description": "データベースの行を作成・更新したとき、投稿者名を入れる列の名前（テキストかセレクトの列）。既定は「更新者」。空にすると入れない。"
+			}
+		}
+	}
+}

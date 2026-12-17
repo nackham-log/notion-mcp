@@ -1,0 +1,9 @@
+# シークレットの一覧。「Deploy to Cloudflare」ボタンでは、ここに書いた名前の入力欄が出る。
+# ローカル開発（pnpm dev）では、このファイルを .dev.vars にコピーして値を入れる。.dev.vars は Git に入れない。
+
+# URL に埋め込む合言葉。16 文字以上の推測されにくいランダムな文字列にする
+# 作り方：node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+PROXY_SECRET=
+
+# Notion の内部インテグレーションのトークン（ntn_ で始まる）
+NOTION_TOKEN=

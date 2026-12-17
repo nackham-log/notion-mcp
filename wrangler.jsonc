@@ -1,0 +1,41 @@
+/**
+ * notion-mcp の Workers 設定
+ * https://developers.cloudflare.com/workers/wrangler/configuration/
+ */
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "notion-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+
+  // 公開 URL は https://notion-mcp.<アカウントのサブドメイン>.workers.dev
+  // 独自ドメインにするときは routes を足し、workers_dev を false にする（README の「運用」を参照）。
+  "workers_dev": true,
+
+  "vars": {
+    // データベースの行を作成・更新・追記したとき、投稿者名（author）を入れる列の名前。
+    // その列がテキストかセレクトのときだけ入れる。空文字 "" にすると入れない。
+    "AUTHOR_PROPERTY": "更新者"
+  },
+
+  /**
+   * シークレット（コードには書かない）:
+   *   PROXY_SECRET … URL に埋め込む合言葉（16 文字以上）
+   *   NOTION_TOKEN … 内部インテグレーションのトークン（ntn_...）
+   * 「Deploy to Cloudflare」ボタンでは、.dev.vars.example に書いた名前の入力欄が出る。
+   * 手動なら pnpm wrangler secret put <名前> で登録する。ローカルでは .dev.vars に書く。
+   *
+   * "secrets": { "required": [...] } は使わない。wrangler deploy が「未登録のシークレットがある」と
+   * 失敗するため、新しい Worker を作るボタンからの初回デプロイで止まるおそれがある。
+   * シークレットが空・短すぎるときは、コード側（src/index.ts）で 404 を返す。
+   */
+
+  // ツール名・対象 ID・時刻のログ（console.log）を Workers Logs で見られるようにする。
+  // リクエストごとの自動ログ（invocation logs）は URL＝合言葉を含むので記録しない。
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false }
+  },
+  "dev": { "port": 8787 }
+}
