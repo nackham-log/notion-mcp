@@ -108,6 +108,7 @@ export default {
 | `notion_create_page` | ページ作成（親ページ配下、またはデータソースの行として） | `POST /v1/pages`（`markdown` 可） |
 | `notion_update_page` | プロパティ更新、ゴミ箱へ移動（`in_trash`） | `PATCH /v1/pages/{id}` |
 | `notion_append_content` | 本文の末尾に Markdown を追記 | `PATCH /v1/pages/{id}/markdown` または `PATCH /v1/blocks/{id}/children` |
+| `notion_update_content` | 本文の一部を検索して置き換える（2026-12-19 追加） | `PATCH /v1/pages/{id}/markdown`（`update_content`） |
 
 ### 書き込みツールの確認ルール
 
@@ -242,7 +243,7 @@ notion-mcp/
      - 投稿者名を Workers のログ（`author`）に残す。管理者が調べるための記録。
 - Notion の「更新履歴」の名前は API では変えられない（作成者・更新者はインテグレーション固定）。本人名を出すには OAuth（9 章）が必要。
 - 名前はクライアント（LLM）の申告なので、なりすましは防げない。README に明記した。名前が分からないときはユーザーに尋ねるよう、引数の説明とサーバーの instructions に書いた。
-- `author` は書き込み系 4 ツールすべてで必須。空白だけの名前はエラー。50 文字までに切り、改行は空白にする。
+- `author` は書き込み系 5 ツールすべてで必須。空白だけの名前はエラー。50 文字までに切り、改行は空白にする。
 - 名前の例は「nackham Log」にする（note 記事のスクショに本名を出さないため。ユーザーの指示）。
 
 ### 公開用リポジトリと「Deploy to Cloudflare」ボタン（2026-12-17 追加）
@@ -254,6 +255,18 @@ notion-mcp/
 - Workers Builds は `package.json` の `packageManager`（pnpm）を corepack で使う。
 
 ---
+
+### 本文の一部の書き直し（2026-12-19 追加）
+
+- `notion_update_content` を足した（`src/tools/write.ts`）。`PATCH /v1/pages/{id}/markdown` の `update_content`（`content_updates` に `old_str` / `new_str` / `replace_all_matches`）を使う。公式の Notion MCP の update_content と同じ「検索して置き換える」方式で、LLM が本文を読んでから一部だけを直せる。
+- 全置換（`replace_content`）と完全削除を提供しない方針は変えない。`allow_deleting_content` は常に `false` にし、子ページ・データベースを消す変更は Notion 側で `validation_error` になる。
+- 削除の可否：`new_str` は空文字を許す（その部分を消せる）。本文の一部の文や段落を消す用途があり、子ページ・DB は上の設定で守られるため（案 A。ユーザーが選んでいないので推奨案で実装した。置き換えのみにするなら `new_str` を `min(1)` にする）。
+- `old_str === new_str` の項目は API を呼ぶ前にエラーにする。
+- 1 回に送れるのは 20 件まで（API の上限は 100 件）。実行前にユーザーへ変更前と変更後を並べて確認してもらうので、確認しきれる量に抑えるため。
+- `allow_async` は使わない。非同期（202）だと `warnings`（`no_match` など、一致しなかった項目の報告）が返らないため。`markdown_version` も送らず既定（v1）にする。
+- 応答の `markdown`（書き直した後の本文全体）は返さない。長い本文で LLM の文脈を圧迫するので、各 edit について `new_str` が最初に現れる箇所の前後 60 文字の抜粋（1 件 400 文字まで、空の `new_str` や見つからないときは `null`）だけを返す。
+- Notion の `validation_error`（一致しない・複数一致・子ページ / DB の削除）は `ToolInputError` に変え、「ページは変更していません」とよくある原因（`notion_get_page` で読み直す等）を返す。それ以外の `NotionError` は `runTool` に任せる。
+- データベースの行の「更新者」を入れる処理は、`notion_append_content` と共通の `recordAuthorOnPage`（列なし → `undefined`、成功 → `true`、失敗 → `false`）に切り出した。失敗しても本文の変更は成功として返す。
 
 ## 12. 共通ルール
 

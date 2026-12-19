@@ -145,7 +145,7 @@ describe("2025 年版クライアント（initialize あり）", () => {
 		expect(notified.status).toBe(202);
 
 		const list = await readRpc(await legacyRpc(call, "tools/list", {}, 2));
-		expect(list.result.tools).toHaveLength(10);
+		expect(list.result.tools).toHaveLength(11);
 	});
 
 	it("SDK の 2025 年版クライアントでツールを呼べる", async () => {
@@ -171,14 +171,22 @@ describe("2026-07-28 版クライアント", () => {
 			"notion_create_page",
 			"notion_update_page",
 			"notion_append_content",
+			"notion_update_content",
 			"notion_add_comment",
 		]);
 		for (const tool of tools) {
-			const write = ["notion_create_page", "notion_update_page", "notion_append_content", "notion_add_comment"].includes(tool.name);
+			const write = ["notion_create_page", "notion_update_page", "notion_append_content", "notion_update_content", "notion_add_comment"].includes(
+				tool.name,
+			);
 			expect(tool.annotations?.readOnlyHint, tool.name).toBe(!write);
 			if (write) expect(tool.description).toContain("確認");
 		}
 		expect(tools.find((t) => t.name === "notion_update_page")?.annotations?.destructiveHint).toBe(true);
+		expect(tools.find((t) => t.name === "notion_update_content")?.annotations).toMatchObject({
+			readOnlyHint: false,
+			destructiveHint: true,
+			idempotentHint: false,
+		});
 	});
 
 	it("notion_search：Notion-Version と認証ヘッダーを付け、結果を整形する", async () => {
@@ -376,6 +384,121 @@ describe("2026-07-28 版クライアント", () => {
 		expect(data.author_property_updated).toBe(true);
 		expect(notion.calls[2]!.body).toEqual({ properties: { 更新者: { select: { name: "nackham Log" } } } });
 	});
+
+	it("notion_update_content：検索置換の形で送り、書き直した箇所の抜粋だけを返す", async () => {
+		const after = "# 見出し\n" + "前置き".repeat(30) + "\n新しい一文です。\n" + "あ".repeat(100) + "\n完了 / 完了\n";
+		const notion = standardRoutes([
+			(c) =>
+				c.method === "PATCH" && c.url.pathname === `/v1/pages/${PAGE_ID}/markdown`
+					? json({ object: "page_markdown", id: PAGE_ID, markdown: after, truncated: false, unknown_block_ids: [] })
+					: undefined,
+		]);
+		const client = await connect(makeApp(notion.fetch), "modern");
+		const result = await client.callTool({
+			name: "notion_update_content",
+			arguments: {
+				page_id: PAGE_ID,
+				edits: [
+					{ old_str: "古い一文です。", new_str: "新しい一文です。" },
+					{ old_str: "\n消す段落\n", new_str: "" },
+					{ old_str: "未着手", new_str: "完了", replace_all: true },
+				],
+				author: "nackham Log",
+			},
+		});
+		expect(result.isError).toBeFalsy();
+		expect(notion.calls[0]!.body).toEqual({
+			type: "update_content",
+			update_content: {
+				content_updates: [
+					{ old_str: "古い一文です。", new_str: "新しい一文です。" },
+					{ old_str: "\n消す段落\n", new_str: "" },
+					{ old_str: "未着手", new_str: "完了", replace_all_matches: true },
+				],
+				allow_deleting_content: false,
+			},
+		});
+		const data = JSON.parse(textOf(result));
+		expect(data.updated).toEqual({ page_id: PAGE_ID, edits: 3 });
+		expect(data.excerpts).toHaveLength(3);
+		expect(data.excerpts[0]).toContain("新しい一文です。");
+		expect(data.excerpts[0].startsWith("…")).toBe(true);
+		expect(data.excerpts[0].endsWith("…")).toBe(true);
+		expect(data.excerpts[1]).toBeNull();
+		expect(data.excerpts[2]).toContain("完了");
+		expect(data.markdown).toBeUndefined();
+		expect(textOf(result)).not.toContain("前置き".repeat(30));
+		// 通常のページ（更新者の列なし）なので、PATCH は本文の 1 回だけ
+		expect(notion.calls.filter((c) => c.method === "PATCH")).toHaveLength(1);
+	});
+
+	it("notion_update_content：Notion が validation_error を返したら、読み直しを促すエラーにする", async () => {
+		const notion = fakeNotion([
+			(c) =>
+				c.method === "PATCH" && c.url.pathname === `/v1/pages/${PAGE_ID}/markdown`
+					? json({ object: "error", status: 400, code: "validation_error", message: "old_str matched 2 times." }, 400)
+					: undefined,
+		]);
+		const client = await connect(makeApp(notion.fetch), "modern");
+		const result = await client.callTool({
+			name: "notion_update_content",
+			arguments: { page_id: PAGE_ID, edits: [{ old_str: "a", new_str: "b" }], author: "nackham Log" },
+		});
+		expect(result.isError).toBe(true);
+		expect(textOf(result)).toContain("ページは変更していません");
+		expect(textOf(result)).toContain("notion_get_page");
+		expect(textOf(result)).toContain("old_str matched 2 times.");
+		expect(notion.calls).toHaveLength(1);
+	});
+
+	it("notion_update_content：old_str と new_str が同じ・edits が空・old_str が空なら API を呼ばない", async () => {
+		const notion = fakeNotion([]);
+		const client = await connect(makeApp(notion.fetch), "modern");
+		const same = await client.callTool({
+			name: "notion_update_content",
+			arguments: { page_id: PAGE_ID, edits: [{ old_str: "x", new_str: "y" }, { old_str: "a", new_str: "a" }], author: "nackham Log" },
+		});
+		expect(same.isError).toBe(true);
+		expect(textOf(same)).toContain("2 件目の old_str と new_str が同じです");
+		for (const edits of [[], [{ old_str: "", new_str: "b" }]]) {
+			const result = await client.callTool({ name: "notion_update_content", arguments: { page_id: PAGE_ID, edits, author: "nackham Log" } });
+			expect(result.isError).toBe(true);
+		}
+		expect(notion.calls).toHaveLength(0);
+	});
+
+	it("notion_update_content：データベースの行なら「更新者」を更新し、warnings を返す", async () => {
+		const row = { ...page, properties: { ...page.properties, 更新者: { id: "upd", type: "rich_text", rich_text: [] } } };
+		const warnings = [{ code: "no_match", message: "content_updates[1].old_str did not match" }];
+		const notion = fakeNotion([
+			(c) =>
+				c.method === "PATCH" && c.url.pathname.endsWith("/markdown")
+					? json({ object: "page_markdown", id: PAGE_ID, markdown: "直した文", truncated: false, unknown_block_ids: [], warnings })
+					: undefined,
+			(c) => (c.method === "GET" && c.url.pathname === `/v1/pages/${PAGE_ID}` ? json(row) : undefined),
+			(c) => (c.method === "PATCH" && c.url.pathname === `/v1/pages/${PAGE_ID}` ? json(row) : undefined),
+		]);
+		const client = await connect(makeApp(notion.fetch), "modern");
+		const data = JSON.parse(
+			textOf(
+				await client.callTool({
+					name: "notion_update_content",
+					arguments: {
+						page_id: PAGE_ID,
+						edits: [
+							{ old_str: "直す文", new_str: "直した文" },
+							{ old_str: "ない文", new_str: "x" },
+						],
+						author: "nackham Log",
+					},
+				}),
+			),
+		);
+		expect(data.author_property_updated).toBe(true);
+		expect(data.warnings).toEqual(warnings);
+		expect(data.excerpts).toEqual(["直した文", null]);
+		expect(notion.calls[2]!.body).toEqual({ properties: { 更新者: { rich_text: [{ type: "text", text: { content: "nackham Log" } }] } } });
+	});
 });
 
 describe("コメント", () => {
@@ -444,6 +567,8 @@ describe("コメント", () => {
 			["notion_update_page", { page_id: PAGE_ID, in_trash: true }],
 			["notion_append_content", { page_id: PAGE_ID, markdown: "x", author: " " }],
 			["notion_add_comment", { page_id: PAGE_ID, text: "x", author: "  " }],
+			["notion_update_content", { page_id: PAGE_ID, edits: [{ old_str: "a", new_str: "b" }] }],
+			["notion_update_content", { page_id: PAGE_ID, edits: [{ old_str: "a", new_str: "b" }], author: " " }],
 		] as const) {
 			const result = await client.callTool({ name, arguments: args });
 			expect(result.isError, name).toBe(true);
